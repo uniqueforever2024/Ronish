@@ -18,6 +18,15 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
+-- Login IDs stay behind RLS; only the server-side login function can read them.
+create table if not exists public.login_aliases (
+  login_id text primary key check (login_id = lower(login_id) and login_id ~ '^[a-z0-9][a-z0-9_-]{1,31}$'),
+  user_id uuid not null unique references auth.users(id) on delete cascade
+);
+alter table public.login_aliases enable row level security;
+revoke all on table public.login_aliases from anon, authenticated, service_role;
+grant select on table public.login_aliases to service_role;
+
 create or replace function private.handle_new_user()
 returns trigger language plpgsql security definer set search_path = ''
 as $$
@@ -80,6 +89,14 @@ grant select, insert, delete on table public.albums to authenticated;
 grant select, insert, delete on table public.messages to authenticated;
 grant select, insert, delete on table public.media to authenticated;
 
+-- This project has one member account. Give it the requested member login ID.
+insert into public.login_aliases (login_id, user_id)
+select 'ronish', p.id from public.profiles p where p.role = 'member'
+order by p.created_at limit 1
+on conflict (user_id) do update set login_id = excluded.login_id;
+update public.profiles p set display_name = 'Ronish'
+from public.login_aliases l where l.login_id = 'ronish' and p.id = l.user_id;
+
 -- Helper avoids recursive profile policies. It reads the caller's role.
 create or replace function private.is_ronish_admin()
 returns boolean language sql stable security definer
@@ -140,8 +157,10 @@ drop policy if exists "ronish media admin delete" on storage.objects;
 create policy "ronish media admin delete" on storage.objects for delete to authenticated
 using (bucket_id = 'ronish-media' and (select private.is_ronish_admin()));
 
--- IMPORTANT: after creating your two users in Authentication > Users,
--- replace the email below with the admin account email and run this:
+-- After creating the separate admin Auth account, replace the email below and run:
+-- insert into public.login_aliases (login_id, user_id)
+-- select 'admin', u.id from auth.users u where u.email = 'YOUR-ADMIN-EMAIL'
+-- on conflict (user_id) do update set login_id = excluded.login_id;
 -- update public.profiles p set role = 'admin', display_name = 'Administrator'
 -- from auth.users u where p.id = u.id and u.email = 'YOUR-ADMIN-EMAIL';
 --

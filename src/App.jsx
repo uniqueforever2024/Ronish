@@ -22,7 +22,7 @@ function App() {
   const [messages, setMessages] = useState([]);
   const [media, setMedia] = useState([]);
   const [notice, setNotice] = useState("");
-  const [email, setEmail] = useState("");
+  const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
   const [albumForm, setAlbumForm] = useState(emptyForm);
   const [messageForm, setMessageForm] = useState({ title: "", body: "" });
@@ -78,14 +78,33 @@ function App() {
     }
   }
 
-  async function signIn(e) {
-    e.preventDefault(); setNotice(""); setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) setNotice(error.message);
-    setBusy(false);
-  }
-
   async function signOut() { await supabase.auth.signOut(); setTab("overview"); }
+
+  async function signIn(e) {
+    e.preventDefault();
+    if (!supabase) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const { data, error } = await supabase.functions.invoke("ronish-login", {
+        body: { loginId: userId.trim(), password }
+      });
+      if (error || !data?.access_token || !data?.refresh_token) {
+        setNotice(data?.error || "User ID or password is incorrect.");
+        setBusy(false);
+        return;
+      }
+      const { error: sessionError } = await supabase.auth.setSession({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token
+      });
+      if (sessionError) throw sessionError;
+      setPassword("");
+    } catch {
+      setNotice("User ID or password is incorrect.");
+      setBusy(false);
+    }
+  }
 
   async function addAlbum(e) {
     e.preventDefault(); setNotice("");
@@ -159,7 +178,7 @@ function App() {
 
   if (!isConfigured) return <SetupScreen />;
   if (busy) return <div className="loading"><Aperture className="spin" /><span>Opening ronish…</span></div>;
-  if (!session) return <Login email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={signIn} notice={notice} busy={busy} />;
+  if (!session) return <Login userId={userId} setUserId={setUserId} password={password} setPassword={setPassword} onSubmit={signIn} notice={notice} busy={busy} />;
 
   if (!profile) return <div className="loading"><p>{notice || "Loading account…"}</p><button className="button secondary" onClick={signOut}>Sign out</button></div>;
 
@@ -188,8 +207,8 @@ function App() {
   );
 }
 
-function Login({ email, setEmail, password, setPassword, onSubmit, notice, busy }) {
-  return <div className="login-page"><form onSubmit={onSubmit} className="login-card login-minimal" aria-label="Sign in"><label className="sr-only" htmlFor="login-user-id">User ID, using your Supabase account email</label><input id="login-user-id" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} placeholder="User ID"/><label className="sr-only" htmlFor="login-password">Password</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Password"/><button type="submit" className="login-submit" aria-label={busy ? "Signing in" : "Sign in"} disabled={busy}>{busy ? <span className="sr-only">Signing in</span> : <ArrowUpRight size={21} aria-hidden="true"/>}</button>{notice && <div role="alert" className="form-error">{notice}</div>}</form></div>;
+function Login({ userId, setUserId, password, setPassword, onSubmit, notice, busy }) {
+  return <div className="login-page"><form onSubmit={onSubmit} className="login-card login-minimal" aria-label="Sign in"><label className="sr-only" htmlFor="login-user-id">User ID</label><input id="login-user-id" type="text" autoComplete="username" autoCapitalize="none" spellCheck="false" required value={userId} onChange={e => setUserId(e.target.value)} placeholder="User ID"/><label className="sr-only" htmlFor="login-password">Password</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Password"/><button type="submit" className="login-submit" aria-label={busy ? "Signing in" : "Sign in"} disabled={busy}>{busy ? <span className="sr-only">Signing in</span> : <ArrowUpRight size={21} aria-hidden="true"/>}</button>{notice && <div role="alert" className="form-error">{notice}</div>}</form></div>;
 }
 function SetupScreen() {
   return <div className="setup-page"><div className="login-card setup-card"><div className="login-logo"><Aperture/></div><div className="eyebrow">ONE-TIME SETUP</div><h1>Connect <em>ronish.</em></h1><p className="muted">Add your Supabase project credentials to enable secure sign-in and storage.</p><ol><li>Create a Supabase project.</li><li>Copy the Project URL and anon/public key into Netlify environment variables:</li></ol><pre>VITE_SUPABASE_URL{'\n'}VITE_SUPABASE_ANON_KEY</pre><p className="muted tiny">Then run the SQL setup script included in this project and redeploy.</p></div></div>;
@@ -206,7 +225,7 @@ function Stat({icon:Icon,label,value}) { return <div className="stat-card"><div 
 function Quick({icon:Icon,title,desc,onClick}) { return <button className="quick-card" onClick={onClick}><div className="quick-icon"><Icon size={20}/></div><div><strong>{title}</strong><p>{desc}</p></div><ArrowUpRight size={17} className="quick-arrow"/></button>; }
 
 function Albums({ albums, isAdmin, removeAlbum }) {
-  return <><PageTitle eyebrow="YOUR COLLECTION" title="Photo albums" desc="Google Photos collections shared with this private space."/><div className="album-grid">{albums.length ? albums.map(a => <article className="album-card" key={a.id}><div className="album-art"><div className="album-art-inner"><ImageIcon size={35}/></div><span>GOOGLE PHOTOS</span></div><div className="album-info"><div><h3>{a.title}</h3><p>{a.description || "A collection of shared moments."}</p></div><a className="button primary compact" href={a.url} target="_blank" rel="noreferrer">Open album <ArrowUpRight size={15}/></a>{isAdmin && a.id !== providedAlbum.id && <button className="text-danger" onClick={() => removeAlbum(a.id)}><Trash2 size={14}/> Remove link</button>}</div></article>) : <Empty icon={Camera} title="No albums yet" text="Your administrator hasn't added any Google Photos albums yet."/>}</div><div className="info-note"><span>i</span><p>Google Photos sharing links open in Google Photos. Direct embedding of shared albums is restricted by Google, so albums are opened securely in a new tab.</p></div></>;
+  return <><PageTitle eyebrow="YOUR COLLECTION" title="Photo albums" desc="Google Photos collections shared with this private space."/><div className="album-grid">{albums.length ? albums.map(a => <article className="album-card" key={a.id}><div className="album-art"><div className="album-art-inner"><ImageIcon size={35}/></div><span>GOOGLE PHOTOS</span></div><div className="album-info"><div><h3>{a.title}</h3><p>{a.description || "A collection of shared moments."}</p></div><a className="button primary compact" href={a.url}>Open album <ArrowUpRight size={15}/></a>{isAdmin && a.id !== providedAlbum.id && <button className="text-danger" onClick={() => removeAlbum(a.id)}><Trash2 size={14}/> Remove link</button>}</div></article>) : <Empty icon={Camera} title="No albums yet" text="Your administrator hasn't added any Google Photos albums yet."/>}</div><div className="info-note"><span>i</span><p>Google Photos shared albums do not have a supported inline embed. Uploaded photos and videos appear in Ronish; album links open in this tab.</p></div></>;
 }
 
 function Media({ media, isAdmin, removeMedia }) {

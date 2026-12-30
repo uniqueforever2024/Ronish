@@ -17,3 +17,39 @@
 .login-submit:disabled{opacity:.7;cursor:wait}
 .login-minimal .form-error{margin:2px 0 0;line-height:1.5}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* Ronish pink and love theme */
+:root{--bg:#100811;--panel:#19111c;--panel2:#211724;--line:#482a3b;--muted:#c0a9b6;--text:#fff1f7;--purple:#ff8fb8;--purple2:#e65790;--mint:#ffbdd2}
+body{background:#100811;color:var(--text)}
+.sidebar{background:#140d17;border-right-color:#382434}
+.main{background:linear-gradient(170deg,#120b16,#0d0b14 60%)}
+.topbar{background:#130d17;border-color:#382434}
+.welcome-panel{border-color:#74445e;background:radial-gradient(ellipse at 82% 50%,#bd4d8a55,transparent 38%),linear-gradient(115deg,#211426,#30182b)}
+.welcome-panel h2 em,.login-card h1 em{color:#ff9fc4}
+.stat-icon,.quick-icon,.admin-card-icon{background:#38213a;color:#ff9fc4}
+.album-art{background:radial-gradient(circle at 50% 45%,#8b386a,#39203d 65%,#17121c);color:#ffd3e4}
+.album-art-inner{border-color:#ffb4d266;background:#ff9fc415}
+.button.primary,.login-submit{background:linear-gradient(115deg,#ff96bf,#e65790)}
+.button.primary:hover,.login-submit:hover:not(:disabled){filter:brightness(1.08)}
+.message-mark{background:#38213a;color:#ff9fc4}
+.text-danger{color:#ff94ae}
+.login-card.login-minimal{border-color:#533349;background:linear-gradient(145deg,#1b1320,#130e19);box-shadow:0 24px 78px #0009,0 0 34px #e6579012}
+.login-minimal input{background:#100d17;border-color:#54394f;color:#fff2f7}
+.login-minimal input::placeholder{color:#bd9eaf}
+.login-minimal input:focus-visible{border-color:#ff9fc4;box-shadow:0 0 0 3px #ff8fb82a}
+.login-submit{box-shadow:0 8px 24px #e6579038}
+.login-page{background:radial-gradient(ellipse at 50% 44%,#32172c,#100811 68%)}
+.login-page::before,.login-page::after{content:"♡";position:absolute;z-index:0;pointer-events:none;color:#ff8fb8;opacity:.18;font-family:serif;animation:ronish-heart-float 6s ease-in-out infinite}
+.login-page::before{top:18%;left:12%;font-size:46px}
+.login-page::after{right:13%;bottom:18%;font-size:32px;animation-delay:-3s}
+.login-card.login-minimal{position:relative;z-index:1}
+.album-card,.media-card,.message-card,.quick-card{animation:ronish-soft-rise .48s ease both}
+.album-card:nth-child(2),.media-card:nth-child(2),.message-card:nth-child(2),.quick-card:nth-child(2){animation-delay:.06s}
+.album-card:nth-child(3),.media-card:nth-child(3),.message-card:nth-child(3),.quick-card:nth-child(3){animation-delay:.12s}
+.welcome-orbit{animation:ronish-heart-pulse 5s ease-in-out infinite}
+.welcome-panel::after{content:"♡";position:absolute;right:37%;bottom:14%;font:34px/1 serif;color:#ffd3e4;opacity:.62;pointer-events:none;animation:ronish-heart-float 4.5s ease-in-out infinite}
+.media-preview img,.media-preview video{display:block;width:100%;height:100%;object-fit:cover}
+@keyframes ronish-heart-float{0%,100%{transform:translateY(0) rotate(-8deg)}50%{transform:translateY(-16px) rotate(8deg)}}
+@keyframes ronish-heart-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}
+@keyframes ronish-soft-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:760px){.media-preview{height:clamp(150px,42vw,220px)}.welcome-panel::after{right:30%;bottom:8%}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
