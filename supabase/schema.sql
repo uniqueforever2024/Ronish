@@ -6,6 +6,11 @@
 
 create extension if not exists pgcrypto;
 
+-- Keep security-definer helpers outside the exposed Data API schema.
+create schema if not exists private;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated, supabase_auth_admin;
+
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   role text not null default 'member' check (role in ('member','admin')),
@@ -13,8 +18,8 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
-create or replace function public.handle_new_user()
-returns trigger language plpgsql security definer set search_path = public
+create or replace function private.handle_new_user()
+returns trigger language plpgsql security definer set search_path = ''
 as $$
 begin
   insert into public.profiles (id, display_name)
@@ -24,9 +29,11 @@ begin
 end;
 $$;
 
+revoke all on function private.handle_new_user() from public, anon, authenticated;
+grant execute on function private.handle_new_user() to supabase_auth_admin;
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created after insert on auth.users
-for each row execute procedure public.handle_new_user();
+for each row execute procedure private.handle_new_user();
 
 create table if not exists public.albums (
   id uuid primary key default gen_random_uuid(),
@@ -57,49 +64,65 @@ create table if not exists public.media (
   created_at timestamptz not null default now()
 );
 
+create index if not exists albums_created_by_idx on public.albums(created_by);
+create index if not exists messages_recipient_user_id_idx on public.messages(recipient_user_id);
+create index if not exists messages_created_by_idx on public.messages(created_by);
+create index if not exists media_created_by_idx on public.media(created_by);
 alter table public.profiles enable row level security;
 alter table public.albums enable row level security;
 alter table public.messages enable row level security;
 alter table public.media enable row level security;
 
+-- Client roles receive only the operations used by this app; RLS narrows rows.
+revoke all on table public.profiles, public.albums, public.messages, public.media from anon, authenticated;
+grant select on table public.profiles to authenticated;
+grant select, insert, delete on table public.albums to authenticated;
+grant select, insert, delete on table public.messages to authenticated;
+grant select, insert, delete on table public.media to authenticated;
+
 -- Helper avoids recursive profile policies. It reads the caller's role.
-create or replace function public.is_ronish_admin()
+create or replace function private.is_ronish_admin()
 returns boolean language sql stable security definer
-set search_path = public
+set search_path = ''
 as $$
-  select exists(select 1 from public.profiles where id = auth.uid() and role = 'admin');
+  select exists(
+    select 1 from public.profiles
+    where id = (select auth.uid()) and role = 'admin'
+  );
 $$;
+revoke all on function private.is_ronish_admin() from public, anon;
+grant execute on function private.is_ronish_admin() to authenticated;
 
 drop policy if exists "profile read self or admin" on public.profiles;
 create policy "profile read self or admin" on public.profiles for select to authenticated
-using (id = auth.uid() or public.is_ronish_admin());
+using (id = (select auth.uid()) or (select private.is_ronish_admin()));
 
 drop policy if exists "albums read signed in" on public.albums;
 create policy "albums read signed in" on public.albums for select to authenticated using (true);
 drop policy if exists "albums admin insert" on public.albums;
 create policy "albums admin insert" on public.albums for insert to authenticated
-with check (public.is_ronish_admin() and created_by = auth.uid());
+with check ((select private.is_ronish_admin()) and created_by = (select auth.uid()));
 drop policy if exists "albums admin delete" on public.albums;
-create policy "albums admin delete" on public.albums for delete to authenticated using (public.is_ronish_admin());
+create policy "albums admin delete" on public.albums for delete to authenticated using ((select private.is_ronish_admin()));
 
 drop policy if exists "messages read recipient or admin" on public.messages;
 create policy "messages read recipient or admin" on public.messages for select to authenticated
-using (recipient_user_id = auth.uid() or public.is_ronish_admin());
+using (recipient_user_id = (select auth.uid()) or (select private.is_ronish_admin()));
 drop policy if exists "messages admin insert" on public.messages;
 create policy "messages admin insert" on public.messages for insert to authenticated
-with check (public.is_ronish_admin() and created_by = auth.uid());
+with check ((select private.is_ronish_admin()) and created_by = (select auth.uid()));
 drop policy if exists "messages admin delete" on public.messages;
 create policy "messages admin delete" on public.messages for delete to authenticated
-using (public.is_ronish_admin());
+using ((select private.is_ronish_admin()));
 
 drop policy if exists "media read signed in" on public.media;
 create policy "media read signed in" on public.media for select to authenticated using (true);
 drop policy if exists "media admin insert" on public.media;
 create policy "media admin insert" on public.media for insert to authenticated
-with check (public.is_ronish_admin() and created_by = auth.uid());
+with check ((select private.is_ronish_admin()) and created_by = (select auth.uid()));
 drop policy if exists "media admin delete" on public.media;
 create policy "media admin delete" on public.media for delete to authenticated
-using (public.is_ronish_admin());
+using ((select private.is_ronish_admin()));
 
 -- Private storage bucket. Media access requires an authenticated user.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -112,10 +135,10 @@ create policy "ronish media read signed in" on storage.objects for select to aut
 using (bucket_id = 'ronish-media');
 drop policy if exists "ronish media admin upload" on storage.objects;
 create policy "ronish media admin upload" on storage.objects for insert to authenticated
-with check (bucket_id = 'ronish-media' and public.is_ronish_admin());
+with check (bucket_id = 'ronish-media' and (select private.is_ronish_admin()));
 drop policy if exists "ronish media admin delete" on storage.objects;
 create policy "ronish media admin delete" on storage.objects for delete to authenticated
-using (bucket_id = 'ronish-media' and public.is_ronish_admin());
+using (bucket_id = 'ronish-media' and (select private.is_ronish_admin()));
 
 -- IMPORTANT: after creating your two users in Authentication > Users,
 -- replace the email below with the admin account email and run this:
