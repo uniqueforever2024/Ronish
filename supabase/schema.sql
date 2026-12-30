@@ -1,0 +1,125 @@
+-- RONISH DATABASE SETUP
+-- Run this entire file in Supabase Dashboard > SQL Editor.
+-- Supabase password sign-in requires an email. Set the member user metadata display_name to Ronish;
+-- Create two Auth users first (one member and one admin), then set the admin role
+-- using the final UPDATE statement below.
+
+create extension if not exists pgcrypto;
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  role text not null default 'member' check (role in ('member','admin')),
+  display_name text not null default 'Member',
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  insert into public.profiles (id, display_name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'display_name', split_part(new.email,'@',1)))
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+for each row execute procedure public.handle_new_user();
+
+create table if not exists public.albums (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  url text not null,
+  description text default '',
+  created_by uuid not null references auth.users(id),
+  created_at timestamptz not null default now(),
+  constraint albums_url_https check (url ~ '^https://')
+);
+
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  body text not null,
+  recipient_user_id uuid not null references auth.users(id) on delete cascade,
+  created_by uuid not null references auth.users(id),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.media (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  media_type text not null check (media_type in ('image','video')),
+  storage_path text not null,
+  url text not null,
+  created_by uuid not null references auth.users(id),
+  created_at timestamptz not null default now()
+);
+
+alter table public.profiles enable row level security;
+alter table public.albums enable row level security;
+alter table public.messages enable row level security;
+alter table public.media enable row level security;
+
+-- Helper avoids recursive profile policies. It reads the caller's role.
+create or replace function public.is_ronish_admin()
+returns boolean language sql stable security definer
+set search_path = public
+as $$
+  select exists(select 1 from public.profiles where id = auth.uid() and role = 'admin');
+$$;
+
+drop policy if exists "profile read self or admin" on public.profiles;
+create policy "profile read self or admin" on public.profiles for select to authenticated
+using (id = auth.uid() or public.is_ronish_admin());
+
+drop policy if exists "albums read signed in" on public.albums;
+create policy "albums read signed in" on public.albums for select to authenticated using (true);
+drop policy if exists "albums admin insert" on public.albums;
+create policy "albums admin insert" on public.albums for insert to authenticated
+with check (public.is_ronish_admin() and created_by = auth.uid());
+drop policy if exists "albums admin delete" on public.albums;
+create policy "albums admin delete" on public.albums for delete to authenticated using (public.is_ronish_admin());
+
+drop policy if exists "messages read recipient or admin" on public.messages;
+create policy "messages read recipient or admin" on public.messages for select to authenticated
+using (recipient_user_id = auth.uid() or public.is_ronish_admin());
+drop policy if exists "messages admin insert" on public.messages;
+create policy "messages admin insert" on public.messages for insert to authenticated
+with check (public.is_ronish_admin() and created_by = auth.uid());
+drop policy if exists "messages admin delete" on public.messages;
+create policy "messages admin delete" on public.messages for delete to authenticated
+using (public.is_ronish_admin());
+
+drop policy if exists "media read signed in" on public.media;
+create policy "media read signed in" on public.media for select to authenticated using (true);
+drop policy if exists "media admin insert" on public.media;
+create policy "media admin insert" on public.media for insert to authenticated
+with check (public.is_ronish_admin() and created_by = auth.uid());
+drop policy if exists "media admin delete" on public.media;
+create policy "media admin delete" on public.media for delete to authenticated
+using (public.is_ronish_admin());
+
+-- Private storage bucket. Media access requires an authenticated user.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('ronish-media', 'ronish-media', false, 52428800,
+  array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime'])
+on conflict (id) do update set public = false;
+
+drop policy if exists "ronish media read signed in" on storage.objects;
+create policy "ronish media read signed in" on storage.objects for select to authenticated
+using (bucket_id = 'ronish-media');
+drop policy if exists "ronish media admin upload" on storage.objects;
+create policy "ronish media admin upload" on storage.objects for insert to authenticated
+with check (bucket_id = 'ronish-media' and public.is_ronish_admin());
+drop policy if exists "ronish media admin delete" on storage.objects;
+create policy "ronish media admin delete" on storage.objects for delete to authenticated
+using (bucket_id = 'ronish-media' and public.is_ronish_admin());
+
+-- IMPORTANT: after creating your two users in Authentication > Users,
+-- replace the email below with the admin account email and run this:
+-- update public.profiles p set role = 'admin', display_name = 'Administrator'
+-- from auth.users u where p.id = u.id and u.email = 'YOUR-ADMIN-EMAIL';
+--
+-- Keep the member account role as 'member'. Never expose a service_role key in the frontend.
