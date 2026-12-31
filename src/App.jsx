@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
-  Aperture, ArrowUpRight, Camera, Heart, LogOut, Mail, Plus, Trash2, UploadCloud, X
+  Aperture, ArrowUpRight, Camera, Heart, House, LogOut, Mail,
+  Pause, Pencil, Play, Plus, Trash2, X
 } from "lucide-react";
 import { isConfigured, supabase } from "./supabase";
 
@@ -15,10 +16,17 @@ function App() {
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [busy, setBusy] = useState(true);
-  const [section, setSection] = useState("albums");
+  const [section, setSection] = useState("home");
   const [albums, setAlbums] = useState([providedAlbum]);
   const [media, setMedia] = useState([]);
   const [messages, setMessages] = useState([]);
+  const [slides, setSlides] = useState([]);
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [autoPlay, setAutoPlay] = useState(() =>
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+  const [slideForm, setSlideForm] = useState({ title: "", body: "" });
+  const [editingSlideId, setEditingSlideId] = useState(null);
   const [notice, setNotice] = useState("");
   const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
@@ -42,6 +50,7 @@ function App() {
         setAlbums([providedAlbum]);
         setMessages([]);
         setMedia([]);
+        setSlides([]);
         setBusy(false);
       }
     });
@@ -62,10 +71,12 @@ function App() {
   }
 
   async function loadContent() {
-    const [albumResult, messageResult, mediaResult] = await Promise.all([
+    const [albumResult, messageResult, mediaResult, slideResult] = await Promise.all([
       supabase.from("albums").select("*").order("created_at", { ascending: false }),
       supabase.from("messages").select("*").order("created_at", { ascending: false }),
-      supabase.from("media").select("*").order("created_at", { ascending: false })
+      supabase.from("media").select("*").order("created_at", { ascending: false }),
+      supabase.from("home_slides").select("*").order("sort_order", { ascending: true })
+        .order("created_at", { ascending: true })
     ]);
     if (!albumResult.error) {
       const savedAlbums = albumResult.data || [];
@@ -73,6 +84,7 @@ function App() {
         ? savedAlbums : [providedAlbum, ...savedAlbums]);
     }
     if (!messageResult.error) setMessages(messageResult.data || []);
+    if (!slideResult.error) setSlides(slideResult.data || []);
     if (!mediaResult.error) {
       const signedMedia = await Promise.all((mediaResult.data || []).map(async item => {
         const { data } = await supabase.storage.from("ronish-media")
@@ -111,7 +123,7 @@ function App() {
 
   async function signOut() {
     await supabase.auth.signOut();
-    setSection("albums");
+    setSection("home");
   }
 
   async function uploadMedia(event) {
@@ -192,6 +204,63 @@ function App() {
     else await loadContent();
   }
 
+  async function saveSlide(event) {
+    event.preventDefault();
+    setNotice("");
+    const slide = { title: slideForm.title.trim(), body: slideForm.body.trim() };
+    const query = editingSlideId
+      ? supabase.from("home_slides").update(slide).eq("id", editingSlideId)
+      : supabase.from("home_slides").insert({
+        ...slide,
+        sort_order: slides.length,
+        created_by: session.user.id
+      });
+    const { error } = await query;
+    if (error) {
+      setNotice(error.message);
+      return;
+    }
+    setSlideForm({ title: "", body: "" });
+    setEditingSlideId(null);
+    setNotice(editingSlideId ? "Slide updated." : "Slide added.");
+    await loadContent();
+  }
+
+  function editSlide(slide) {
+    setEditingSlideId(slide.id);
+    setSlideForm({ title: slide.title, body: slide.body });
+  }
+
+  function cancelSlideEdit() {
+    setEditingSlideId(null);
+    setSlideForm({ title: "", body: "" });
+  }
+
+  async function removeSlide(id) {
+    if (!confirm("Remove this home slide?")) return;
+    const { error } = await supabase.from("home_slides").delete().eq("id", id);
+    if (error) setNotice(error.message);
+    else {
+      if (editingSlideId === id) cancelSlideEdit();
+      setNotice("Slide removed.");
+      await loadContent();
+    }
+  }
+
+  useEffect(() => {
+    if (!slides.length) setSlideIndex(0);
+    else if (slideIndex >= slides.length) setSlideIndex(0);
+  }, [slides.length, slideIndex]);
+
+  useEffect(() => {
+    if (section !== "home" || slides.length < 2 || !autoPlay ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const timer = window.setInterval(() => {
+      setSlideIndex(index => (index + 1) % slides.length);
+    }, 6500);
+    return () => window.clearInterval(timer);
+  }, [section, slides.length, slideIndex, autoPlay]);
+
   if (!isConfigured) return <SetupScreen />;
   if (busy) return <div className="loading"><Aperture className="spin" aria-hidden="true" /></div>;
   if (!session) {
@@ -206,11 +275,14 @@ function App() {
   return (
     <div className="app-shell">
       <header className="site-header">
-        <a className="brand" href="#albums" onClick={event => { event.preventDefault(); setSection("albums"); }}>
+        <a className="brand" href="#home" onClick={event => { event.preventDefault(); setSection("home"); }}>
           <span className="brand-mark"><Heart size={18} fill="currentColor" /></span>
           <span className="brand-name">ronish<span>.</span></span>
         </a>
         <nav className="section-nav" aria-label="Main sections">
+          <button className={section === "home" ? "active" : ""} onClick={() => setSection("home")}>
+            <House size={17} /> Home
+          </button>
           <button className={section === "albums" ? "active" : ""} onClick={() => setSection("albums")}>
             <Camera size={17} /> Albums
           </button>
@@ -228,6 +300,10 @@ function App() {
         {notice && <div className="notice" role="status"><span>{notice}</span>
           <button aria-label="Dismiss" onClick={() => setNotice("")}><X size={16} /></button>
         </div>}
+        {section === "home" && <Home slides={slides} slideIndex={slideIndex} setSlideIndex={setSlideIndex}
+          autoPlay={autoPlay} setAutoPlay={setAutoPlay} isAdmin={isAdmin}
+          slideForm={slideForm} setSlideForm={setSlideForm} editingSlideId={editingSlideId}
+          onSubmit={saveSlide} onEdit={editSlide} onCancelEdit={cancelSlideEdit} onRemove={removeSlide} />}
         {section === "albums" && <Albums albums={albums} media={media} isAdmin={isAdmin}
           uploading={uploading} onUpload={uploadMedia} onRemoveMedia={removeMedia}
           onRemoveAlbum={removeAlbum} />}
@@ -236,6 +312,84 @@ function App() {
           onSubmit={addMessage} onRemove={removeMessage} />}
       </main>
     </div>
+  );
+}
+
+function Home({ slides, slideIndex, setSlideIndex, autoPlay, setAutoPlay, isAdmin,
+  slideForm, setSlideForm, editingSlideId, onSubmit, onEdit, onCancelEdit, onRemove }) {
+  const activeSlide = slides[slideIndex];
+  const move = direction => {
+    if (!slides.length) return;
+    setSlideIndex(index => (index + direction + slides.length) % slides.length);
+  };
+
+  return (
+    <section className="content-section home-section" aria-labelledby="home-title">
+      <div className="home-heading">
+        <div className="eyebrow">A LITTLE SPACE FOR US</div>
+        <h1 id="home-title">Home</h1>
+        <p>Small reminders for the days we want to keep close.</p>
+      </div>
+
+      {activeSlide ? <div className="home-showcase">
+        <div className="cascade-window cascade-window-back" aria-hidden="true" />
+        <div className="cascade-window cascade-window-mid" aria-hidden="true" />
+        <article className="home-slide-card" role="button"
+          tabIndex={slides.length > 1 ? 0 : -1} aria-disabled={slides.length < 2}
+          onClick={() => move(1)} onKeyDown={event => {
+            if ((event.key === "Enter" || event.key === " ") && slides.length > 1) {
+              event.preventDefault();
+              move(1);
+            }
+          }}>
+          <div className="slide-card-top"><span>NOTES TO KEEP</span><span>{String(slideIndex + 1).padStart(2, "0")} / {String(slides.length).padStart(2, "0")}</span></div>
+          <div className="slide-card-content" key={activeSlide.id} aria-live="polite">
+            <span className="slide-sparkle" aria-hidden="true"><Heart size={20} /></span>
+            <h2>{activeSlide.title}</h2>
+            <p>{activeSlide.body}</p>
+          </div>
+          <span className="slide-card-signoff">tap to see another note <ArrowUpRight size={13} /></span>
+        </article>
+        <div className="showcase-controls">
+          {slides.length > 1 && <button className="autoplay-toggle" onClick={() => setAutoPlay(!autoPlay)}
+            aria-label={autoPlay ? "Pause slideshow" : "Resume slideshow"}>
+            {autoPlay ? <Pause size={14} /> : <Play size={14} />}
+            <span>{autoPlay ? "Pause" : "Play"}</span>
+          </button>}
+        </div>
+      </div> : <div className="home-empty">No slides yet. {isAdmin ? "Add the first one below." : "Check back soon."}</div>}
+
+      {isAdmin && <section className="slide-admin" aria-labelledby="slide-admin-title">
+        <div className="slide-admin-heading">
+          <div><div className="eyebrow">ADMIN TOOLS</div><h2 id="slide-admin-title">Home slides</h2>
+            <p>Add a new note or update one that is already here.</p></div>
+        </div>
+        <div className="slide-admin-layout">
+          <div className="slide-admin-list">
+            {slides.map((slide, index) => <article className="slide-admin-item" key={slide.id}>
+              <span className="slide-admin-index">{String(index + 1).padStart(2, "0")}</span>
+              <div className="slide-admin-copy"><strong>{slide.title}</strong><span>{slide.body}</span></div>
+              <button className="plain-icon" onClick={() => onEdit(slide)} aria-label={`Edit ${slide.title}`}><Pencil size={15} /></button>
+              <button className="plain-icon danger" onClick={() => onRemove(slide.id)} aria-label={`Remove ${slide.title}`}><Trash2 size={16} /></button>
+            </article>)}
+          </div>
+          <form className="slide-form" onSubmit={onSubmit}>
+            <h3>{editingSlideId ? "Edit slide" : "Add a slide"}</h3>
+            <label htmlFor="slide-title">Title</label>
+            <input id="slide-title" required maxLength={100} placeholder="A good place to be"
+              value={slideForm.title} onChange={event => setSlideForm({ ...slideForm, title: event.target.value })} />
+            <label htmlFor="slide-body">Message</label>
+            <textarea id="slide-body" required maxLength={300} rows={3}
+              placeholder="I feel better when I’m with you."
+              value={slideForm.body} onChange={event => setSlideForm({ ...slideForm, body: event.target.value })} />
+            <div className="slide-form-actions">
+              {editingSlideId && <button type="button" className="slide-cancel" onClick={onCancelEdit}>Cancel</button>}
+              <button className="send-message" type="submit"><Plus size={16} /> {editingSlideId ? "Save changes" : "Add slide"}</button>
+            </div>
+          </form>
+        </div>
+      </section>}
+    </section>
   );
 }
 
